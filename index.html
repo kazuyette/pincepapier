@@ -59,7 +59,7 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 </div>
 <div id="street"></div>
 <div id="tip"></div>
-<div id="ver">PincePapier v0.10.0 · Google 3D<br><span id="gattr">Google</span><br>Rues © IGN · OpenStreetMap, Overture Maps</div>
+<div id="ver">PincePapier v0.11.0 · Google 3D<br><span id="gattr">Google</span><br>Rues © IGN · OpenStreetMap, Overture Maps</div>
 <div id="touch"><div id="stick"><div id="knob"></div></div><button id="pick">Pincer</button></div>
 <div id="menu"><div class="box">
  <h1>PincePapier</h1>
@@ -82,11 +82,12 @@ import {TilesRenderer} from '3d-tiles-renderer/index.three.js';
 import {GoogleCloudAuthPlugin} from '3d-tiles-renderer/index.core-plugins.js';
 import {TileCompressionPlugin,GLTFExtensionsPlugin,TilesFadePlugin,TileFlatteningPlugin} from '3d-tiles-renderer/index.three-plugins.js';
 import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';window.GLTFLoaderCls=GLTFLoader;
 window.THREE=T;window.TILES={TilesRenderer,GoogleCloudAuthPlugin,TileCompressionPlugin,GLTFExtensionsPlugin,TilesFadePlugin,TileFlatteningPlugin,DRACOLoader};
 </script>
 <script type="module">
 {
-const VERSION='0.9.0-g3d';
+const VERSION='0.11.0-g3d';
 const $=id=>document.getElementById(id);
 const cv=$('c'),goBtn=$('go');
 const R=new THREE.WebGLRenderer({canvas:cv,antialias:true});
@@ -301,6 +302,23 @@ const pole=mesh(new THREE.CylinderGeometry(.03,.03,1.2,6),M(0xb0b6bc));pole.posi
 const jaws=[];for(const s of[-1,1]){const j=mesh(new THREE.BoxGeometry(.04,.22,.08),M(0xff3b30));j.position.set(.06*s,-1.25,0);pince.add(j);jaws.push(j)}
 const bagM=mesh(new THREE.SphereGeometry(.3,10,8),M(0x2a2a2a));bagM.scale.set(1,1.2,1);bagM.position.y=-1;arms[0].add(bagM);
 S.add(P);
+/* ---------- Personnage Meshy (GLB riggé : marche, course, attente, ramassage) ---------- */
+let AG=null,MIX=null,ACT={},cur=null;
+function fixClip(c){c.tracks=c.tracks.filter(t=>!t.name.endsWith('.position')||/hips/i.test(t.name));for(const t of c.tracks)if(t.name.endsWith('.position')){const v=t.values,x=v[0],z=v[2];for(let i=0;i<v.length;i+=3){v[i]=x;v[i+2]=z}}return c}
+function play(n,fade=.2){const a=ACT[n];if(!a||cur===a)return;a.reset().fadeIn(fade).play();if(cur)cur.fadeOut(fade);cur=a}
+function loadAgent(){
+ const L=new (window.GLTFLoaderCls||THREE.GLTFLoader)();
+ L.load('agent/agent.glb',g=>{
+  const m=g.scene,bb=new THREE.Box3().setFromObject(m),h=bb.max.y-bb.min.y||1,k=1.85/h;
+  m.scale.setScalar(k);m.position.y=-bb.min.y*k;m.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}});
+  P.add(m);AG=m;MIX=new THREE.AnimationMixer(m);
+  [torso,stripe,head,cap,visor,...legs].forEach(o=>o.visible=false);arms.forEach(a=>{a.children[0].visible=false;a.children[1].visible=false});
+  arms[1].position.set(.42,1.25,.05);arms[0].position.set(-.45,1.5,0);bagM.scale.set(.7,.85,.7);
+  ACT.walk=MIX.clipAction(fixClip(g.animations[0]));play('walk',0);
+  for(const n of['running','idle','pick'])L.load(`agent/${n}.glb`,a=>{const c=a.animations[0];if(!c)return;ACT[n==='running'?'run':n]=MIX.clipAction(fixClip(c));if(n==='pick'){ACT.pick.setLoop(THREE.LoopOnce);ACT.pick.clampWhenFinished=false}});
+ },undefined,e=>console.warn('agent',e));
+}
+loadAgent();
 
 /* ---------- Quartiers ---------- */
 const ZONES=[{name:'Bords de Seine',litter:0,max:1},{name:'Centre-ville',litter:0,max:1},{name:'Côté Paris',litter:0,max:1}];
@@ -407,7 +425,7 @@ $('pick').addEventListener('pointerdown',e=>{e.stopPropagation();if(running)act(
 
 /* ---------- Jeu ---------- */
 const CAP=12,SHIFT=480;
-let score=0,bag=0,time=SHIFT,running=false,ready=false,armT=0,target=null,celebrated=[false,false,false],tipMsg='',tipT=0,walkT=0,streetT=0;
+let pickT=0,score=0,bag=0,time=SHIFT,running=false,ready=false,armT=0,target=null,celebrated=[false,false,false],tipMsg='',tipT=0,walkT=0,streetT=0;
 const fly=[];
 function tip(m,t=2){tipMsg=m;tipT=t}
 function nearestBin(){let b=null,d=1e9;for(const g of bins){const dd=Math.hypot(g.position.x-P.position.x,g.position.z-P.position.z);if(dd<d){d=dd;b=g}}return{b,d}}
@@ -417,7 +435,7 @@ function act(){
  if(nb.d<3.5&&bag>0){score+=bag*5;tip(`Sac vidé : +${bag*5} pts`);burst(nb.b.position.clone().setY(1.9),18,0x7dff9b);bag=0;sfx.dump();armT=.35;return}
  if(!target){sfx.miss();armT=.25;if(nb.d<3.5)tip('Ton sac est vide');return}
  if(bag>=CAP){sfx.full();tip('Sac plein ! Va le vider dans une benne verte');return}
- armT=.35;const o=target;target=null;
+ armT=.35;if(ACT.pick){ACT.pick.timeScale=ACT.pick.getClip().duration/.7;play('pick',.08);pickT=.7}const o=target;target=null;
  litter.splice(litter.indexOf(o),1);ZONES[o.userData.zone].litter--;
  o.userData.t=0;o.userData.from=o.position.clone();fly.push(o);
  bag++;score+=o.userData.T.p;sfx.snap();burst(o.position,10);
@@ -469,7 +487,8 @@ function step(dt){
   const a=Math.atan2(mv.x,mv.z);let d=a-P.rotation.y;d=Math.atan2(Math.sin(d),Math.cos(d));P.rotation.y+=d*Math.min(1,dt*12);
   walkT+=dt*sp*1.6;
  }else walkT*=.9;
- const sw=Math.sin(walkT)*.6*Math.min(1,l);
+ const sw=AG?0:Math.sin(walkT)*.6*Math.min(1,l);
+ if(MIX){if(pickT>0)pickT-=dt;else if(l>.1){const run=keys.ShiftLeft||keys.ShiftRight;play(run&&ACT.run?'run':'walk');cur.timeScale=run?1.1:Math.min(1.3,.7+l*.6)}else play(ACT.idle?'idle':'walk');if(cur===ACT.walk&&l<=.1)cur.timeScale=0;MIX.update(dt)}
  legs[0].rotation.x=sw;legs[1].rotation.x=-sw;arms[0].rotation.x=-sw*.6;
  GYs+=(GY-GYs)*Math.min(1,dt*6);P.position.y=GYs+Math.abs(Math.sin(walkT))*.06;
  if(armT>0)armT-=dt;
