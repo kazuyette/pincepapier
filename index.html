@@ -59,7 +59,7 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 </div>
 <div id="street"></div>
 <div id="tip"></div>
-<div id="ver">PincePapier v0.9.0 · Google 3D<br><span id="gattr">Google</span><br>Rues © IGN · OpenStreetMap, Overture Maps</div>
+<div id="ver">PincePapier v0.10.0 · Google 3D<br><span id="gattr">Google</span><br>Rues © IGN · OpenStreetMap, Overture Maps</div>
 <div id="touch"><div id="stick"><div id="knob"></div></div><button id="pick">Pincer</button></div>
 <div id="menu"><div class="box">
  <h1>PincePapier</h1>
@@ -71,6 +71,7 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
  </ul>
  <p>Les arbres, bancs, abribus, lampadaires et enseignes sont placés aux vrais emplacements. Le sac contient 12 déchets. La minicarte montre les déchets (points rouges) et les points d'apport volontaire (carrés verts) où vider ton sac. Les passants salissent : garde un œil sur les jauges !</p>
  <p><label for="qual"><b>Qualité graphique</b></label> <select id="qual" style="font:inherit;font-size:16px;padding:6px 10px;border-radius:10px;min-height:44px"><option value="haute">Haute (PC)</option><option value="moyenne">Moyenne</option><option value="basse">Basse (mobile)</option></select></p>
+ <p><label><input type="checkbox" id="arb" checked style="width:22px;height:22px;vertical-align:middle"> Arbres 3D nets (remplacent ceux de Google)</label></p>
  <p><label for="gkey"><b>Clé API Google (Map Tiles API)</b></label><br><input id="gkey" type="password" autocomplete="off" style="font:inherit;font-size:16px;width:100%;padding:8px;border-radius:10px;border:2px solid #ccc;margin:4px 0 10px"></p>
  <p><button id="go" disabled>Chargement de la ville… 0 %</button></p>
 </div></div>
@@ -79,9 +80,9 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 import * as T from 'three';
 import {TilesRenderer} from '3d-tiles-renderer/index.three.js';
 import {GoogleCloudAuthPlugin} from '3d-tiles-renderer/index.core-plugins.js';
-import {TileCompressionPlugin,GLTFExtensionsPlugin,TilesFadePlugin} from '3d-tiles-renderer/index.three-plugins.js';
+import {TileCompressionPlugin,GLTFExtensionsPlugin,TilesFadePlugin,TileFlatteningPlugin} from '3d-tiles-renderer/index.three-plugins.js';
 import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
-window.THREE=T;window.TILES={TilesRenderer,GoogleCloudAuthPlugin,TileCompressionPlugin,GLTFExtensionsPlugin,TilesFadePlugin,DRACOLoader};
+window.THREE=T;window.TILES={TilesRenderer,GoogleCloudAuthPlugin,TileCompressionPlugin,GLTFExtensionsPlugin,TilesFadePlugin,TileFlatteningPlugin,DRACOLoader};
 </script>
 <script type="module">
 {
@@ -567,13 +568,14 @@ function fixScale(d){const f=(a,o,st=2)=>{for(let i=o;i+1<a.length;i+=st){a[i]=M
 /* ---------- Google Photorealistic 3D Tiles ---------- */
 let tiles=null,GY=75,GYs=75,gyOk=false;const rc=new THREE.Raycaster(),DOWN=new THREE.Vector3(0,-1,0);
 function startTiles(key){
- const{TilesRenderer,GoogleCloudAuthPlugin,TileCompressionPlugin,GLTFExtensionsPlugin,TilesFadePlugin,DRACOLoader}=TILES;
+ const{TilesRenderer,GoogleCloudAuthPlugin,TileCompressionPlugin,GLTFExtensionsPlugin,TilesFadePlugin,TileFlatteningPlugin,DRACOLoader}=TILES;
  tiles=new TilesRenderer();
  tiles.registerPlugin(new GoogleCloudAuthPlugin({apiToken:key,autoRefreshToken:true}));
  tiles.registerPlugin(new TileCompressionPlugin());
  tiles.registerPlugin(new GLTFExtensionsPlugin({dracoLoader:new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/')}));
  const Q={haute:[2,900,2],moyenne:[5,500,1.5],basse:[12,250,1]}[$('qual').value]||[5,500,1.5];
  tiles.registerPlugin(new TilesFadePlugin({fadeDuration:400}));
+ FLAT=new TileFlatteningPlugin();tiles.registerPlugin(FLAT);
  tiles.errorTarget=Q[0];tiles.lruCache.maxBytesSize=Q[1]*1048576;tiles.lruCache.minBytesSize=Q[1]*0.6*1048576;tiles.lruCache.maxSize=Q[0]<3?3000:1500;
  R.setPixelRatio(Math.min(devicePixelRatio,Q[2]));resize();
  // repère local : x = est, y = haut, z = sud, centré comme les données IGN
@@ -583,9 +585,35 @@ function startTiles(key){
  const kx=Math.cos(lat0)*111320,kz=110540,sx=(Math.PI/180*Nn*cl)/kx,sz=(Math.PI/180*Mm)/kz;
  const Rm=new THREE.Matrix4().set(-so,co,0,0, cl*co,cl*so,sl,0, sl*co,sl*so,-cl,0, 0,0,0,1);
  const m=new THREE.Matrix4().copy(Rm).multiply(new THREE.Matrix4().makeTranslation(-p0.x,-p0.y,-p0.z));
- tiles.group.matrixAutoUpdate=false;tiles.group.matrix.copy(m);
+ tiles.group.matrixAutoUpdate=false;tiles.group.matrix.copy(m);INV.copy(m).invert();DOWN_ECEF.set(-cl*co,-cl*so,-sl);
  tiles.setCamera(cam);tiles.setResolutionFromRenderer(cam,R);S.add(tiles.group);
  tiles.addEventListener('load-error',e=>tip('Erreur Google 3D : vérifie la clé et la Map Tiles API',4));
+}
+/* arbres : on aplatit les arbres photogrammétriques de Google et on pose de vrais arbres 3D aux emplacements réels */
+let FLAT=null,TREES=[],TIM=[],flatQ=[],flatT=0;const INV=new THREE.Matrix4(),DOWN_ECEF=new THREE.Vector3(),TD=new THREE.Object3D();
+function setupTrees(t){
+ for(let i=0;i<t.length;i+=2){const x=t[i]/2,z=t[i+1]/2;let r=3.8;
+  for(let d=1;d<=4.4;d+=.7){let hit=false;for(let a=0;a<8&&!hit;a++)if(hAt(x+Math.cos(a*.785)*d,z+Math.sin(a*.785)*d)>2)hit=true;if(hit){r=d-.7;break}}
+  TREES.push({x,z,r,s:.85+((i*7919)%40)/100,st:0})}
+ const n=TREES.length,col=new THREE.Color();
+ const parts=[[new THREE.CylinderGeometry(.22,.34,4.2,7).translate(0,2.1,0),0x7a6a58],[new THREE.IcosahedronGeometry(2.6,1).translate(0,6.2,0),0x3f7d35],[new THREE.IcosahedronGeometry(2,1).translate(1.4,5.4,.6),0x4f8f3f],[new THREE.IcosahedronGeometry(1.9,1).translate(-1.2,7.2,-.5),0x4a8a3a],[new THREE.IcosahedronGeometry(1.7,1).translate(.2,5.2,-1.5),0x568f44]];
+ for(const[g,c]of parts){const im=new THREE.InstancedMesh(g,new THREE.MeshLambertMaterial({color:0xffffff,flatShading:true}),n);im.castShadow=im.receiveShadow=true;TD.scale.set(0,0,0);TD.updateMatrix();
+  for(let i=0;i<n;i++){im.setMatrixAt(i,TD.matrix);col.setHex(c).offsetHSL(((i*31)%20-10)/400,0,((i*17)%20-10)/200);im.setColorAt(i,col)}
+  im.frustumCulled=false;S.add(im);TIM.push(im)}
+}
+function updTrees(){
+ if(!tiles||!TREES.length||!$('arb').checked)return;let changed=false;
+ for(let i=0;i<TREES.length;i++){const t=TREES[i];if(t.st)continue;
+  if(Math.abs(t.x-P.position.x)>160||Math.abs(t.z-P.position.z)>160)continue;
+  const g=groundAt(t.x,t.z);if(g===null)continue;t.st=1;t.y=g;
+  TD.position.set(t.x,g,t.z);TD.rotation.set(0,i*2.4,0);TD.scale.setScalar(t.s);TD.updateMatrix();for(const im of TIM)im.setMatrixAt(i,TD.matrix);changed=true;
+  if(t.r>=1.5)flatQ.push(t)}
+ if(changed)for(const im of TIM)im.instanceMatrix.needsUpdate=true;
+ if(flatQ.length&&FLAT){const gs=flatQ.splice(0).map(t=>new THREE.CircleGeometry(t.r,12).rotateX(-Math.PI/2).translate(t.x,t.y+.08,t.z));
+  const pos=[];for(const g of gs){const a=g.toNonIndexed().attributes.position.array;for(const v of a)pos.push(v)}
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  const sh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));sh.matrixAutoUpdate=false;sh.matrix.copy(INV);sh.updateMatrixWorld(true);
+  FLAT.addShape(sh,DOWN_ECEF,{threshold:28})}
 }
 function groundAt(x,z){
  if(!tiles)return null;rc.set(new THREE.Vector3(x,300,z),DOWN);rc.far=700;
@@ -594,6 +622,7 @@ function groundAt(x,z){
 function updG3D(){
  if(!tiles)return;
  const g=groundAt(P.position.x,P.position.z);if(g!==null){GY=g;if(!gyOk)GYs=g;gyOk=true}
+ updTrees();
  for(const o of litter){if(o.userData.g)continue;o.visible=false;
   if(Math.abs(o.position.x-P.position.x)<70&&Math.abs(o.position.z-P.position.z)<70){const y=groundAt(o.position.x,o.position.z);if(y!==null){o.userData.baseY+=y;o.position.y=o.userData.baseY;o.userData.g=1;o.visible=true}}}
  for(const b of bins){if(b.userData.g)continue;b.visible=false;if(Math.hypot(b.position.x-P.position.x,b.position.z-P.position.z)<90){const y=groundAt(b.position.x,b.position.z);if(y!==null){b.position.y=y;b.userData.g=1;b.visible=true}}}
@@ -621,7 +650,7 @@ async function load(){
  for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;goBtn.textContent=`Chargement de la ville… ${total?Math.round(got/total*100)+' %':Math.round(got/1024)+' Ko'}`}
  const txt=new TextDecoder().decode(await new Blob(parts).arrayBuffer());
  goBtn.textContent='Construction des rues…';await new Promise(r=>setTimeout(r,30));
- const D=fixScale(JSON.parse(txt));const before=new Set(S.children);build(D);FURN=D.f||{};for(const o of [...S.children])if(!before.has(o))S.remove(o);
+ const D=fixScale(JSON.parse(txt));const before=new Set(S.children);build(D);FURN=D.f||{};for(const o of [...S.children])if(!before.has(o))S.remove(o);setupTrees(D.t||[]);
  const W=GW,third=W/3;ZX1=X0+third;ZX2=X0+2*third;
  // départ : place de la République, devant l'hôtel de ville
  let sx=193.5*SX,sz=314.5*SZ;

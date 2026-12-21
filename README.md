@@ -1,4 +1,4 @@
-# PincePapier — v0.9.0 (Google 3D)
+# PincePapier — v0.10.0 (Google 3D)
 
 Prototype de jeu à la troisième personne : tu es agent de propreté à Levallois-Perret et tu ramasses les déchets à la pince.
 
