@@ -59,7 +59,7 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 </div>
 <div id="street"></div>
 <div id="tip"></div>
-<div id="ver">PincePapier v0.8.0 · Google 3D<br><span id="gattr">Google</span><br>Rues © IGN · OpenStreetMap, Overture Maps</div>
+<div id="ver">PincePapier v0.9.0 · Google 3D<br><span id="gattr">Google</span><br>Rues © IGN · OpenStreetMap, Overture Maps</div>
 <div id="touch"><div id="stick"><div id="knob"></div></div><button id="pick">Pincer</button></div>
 <div id="menu"><div class="box">
  <h1>PincePapier</h1>
@@ -70,6 +70,7 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
   <li><b>E / Espace / clic</b> : pincer un déchet, vider le sac dans une benne verte</li>
  </ul>
  <p>Les arbres, bancs, abribus, lampadaires et enseignes sont placés aux vrais emplacements. Le sac contient 12 déchets. La minicarte montre les déchets (points rouges) et les points d'apport volontaire (carrés verts) où vider ton sac. Les passants salissent : garde un œil sur les jauges !</p>
+ <p><label for="qual"><b>Qualité graphique</b></label> <select id="qual" style="font:inherit;font-size:16px;padding:6px 10px;border-radius:10px;min-height:44px"><option value="haute">Haute (PC)</option><option value="moyenne">Moyenne</option><option value="basse">Basse (mobile)</option></select></p>
  <p><label for="gkey"><b>Clé API Google (Map Tiles API)</b></label><br><input id="gkey" type="password" autocomplete="off" style="font:inherit;font-size:16px;width:100%;padding:8px;border-radius:10px;border:2px solid #ccc;margin:4px 0 10px"></p>
  <p><button id="go" disabled>Chargement de la ville… 0 %</button></p>
 </div></div>
@@ -78,13 +79,13 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 import * as T from 'three';
 import {TilesRenderer} from '3d-tiles-renderer/index.three.js';
 import {GoogleCloudAuthPlugin} from '3d-tiles-renderer/index.core-plugins.js';
-import {TileCompressionPlugin,GLTFExtensionsPlugin} from '3d-tiles-renderer/index.three-plugins.js';
+import {TileCompressionPlugin,GLTFExtensionsPlugin,TilesFadePlugin} from '3d-tiles-renderer/index.three-plugins.js';
 import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
-window.THREE=T;window.TILES={TilesRenderer,GoogleCloudAuthPlugin,TileCompressionPlugin,GLTFExtensionsPlugin,DRACOLoader};
+window.THREE=T;window.TILES={TilesRenderer,GoogleCloudAuthPlugin,TileCompressionPlugin,GLTFExtensionsPlugin,TilesFadePlugin,DRACOLoader};
 </script>
 <script type="module">
 {
-const VERSION='0.8.0-g3d';
+const VERSION='0.9.0-g3d';
 const $=id=>document.getElementById(id);
 const cv=$('c'),goBtn=$('go');
 const R=new THREE.WebGLRenderer({canvas:cv,antialias:true});
@@ -92,7 +93,7 @@ R.setPixelRatio(Math.min(devicePixelRatio,2));
 R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
 const S=new THREE.Scene();
 const SKY=0xa9d8f5;
-S.background=new THREE.Color(SKY);S.fog=null;
+S.background=new THREE.Color(SKY);S.fog=new THREE.Fog(0xd6e4ec,450,2600);{const c=document.createElement('canvas');c.width=2;c.height=256;const g=c.getContext('2d'),gr=g.createLinearGradient(0,0,0,256);gr.addColorStop(0,'#3f7fc4');gr.addColorStop(.55,'#9cc8ea');gr.addColorStop(1,'#e4eef3');g.fillStyle=gr;g.fillRect(0,0,2,256);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;S.background=t}
 const cam=new THREE.PerspectiveCamera(60,1,.5,6000);
 function resize(){R.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
 addEventListener('resize',resize);resize();
@@ -566,12 +567,15 @@ function fixScale(d){const f=(a,o,st=2)=>{for(let i=o;i+1<a.length;i+=st){a[i]=M
 /* ---------- Google Photorealistic 3D Tiles ---------- */
 let tiles=null,GY=75,GYs=75,gyOk=false;const rc=new THREE.Raycaster(),DOWN=new THREE.Vector3(0,-1,0);
 function startTiles(key){
- const{TilesRenderer,GoogleCloudAuthPlugin,TileCompressionPlugin,GLTFExtensionsPlugin,DRACOLoader}=TILES;
+ const{TilesRenderer,GoogleCloudAuthPlugin,TileCompressionPlugin,GLTFExtensionsPlugin,TilesFadePlugin,DRACOLoader}=TILES;
  tiles=new TilesRenderer();
  tiles.registerPlugin(new GoogleCloudAuthPlugin({apiToken:key,autoRefreshToken:true}));
  tiles.registerPlugin(new TileCompressionPlugin());
  tiles.registerPlugin(new GLTFExtensionsPlugin({dracoLoader:new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/')}));
- tiles.errorTarget=matchMedia('(pointer:coarse)').matches?12:6;
+ const Q={haute:[2,900,2],moyenne:[5,500,1.5],basse:[12,250,1]}[$('qual').value]||[5,500,1.5];
+ tiles.registerPlugin(new TilesFadePlugin({fadeDuration:400}));
+ tiles.errorTarget=Q[0];tiles.lruCache.maxBytesSize=Q[1]*1048576;tiles.lruCache.minBytesSize=Q[1]*0.6*1048576;tiles.lruCache.maxSize=Q[0]<3?3000:1500;
+ R.setPixelRatio(Math.min(devicePixelRatio,Q[2]));resize();
  // repère local : x = est, y = haut, z = sud, centré comme les données IGN
  const a=6378137,e2=6.69437999014e-3,lat0=48.896*Math.PI/180,lon0=2.286*Math.PI/180,sl=Math.sin(lat0),cl=Math.cos(lat0),so=Math.sin(lon0),co=Math.cos(lon0);
  const Nn=a/Math.sqrt(1-e2*sl*sl),Mm=a*(1-e2)/Math.pow(1-e2*sl*sl,1.5);
@@ -639,7 +643,7 @@ async function load(){
  makeNpcs();
  ready=true;goBtn.disabled=false;goBtn.textContent='Commencer le service';
 }
-try{$('gkey').value=localStorage.getItem('pp_gkey')||''}catch(e){}
+$('qual').value=matchMedia('(pointer:coarse)').matches?'basse':'haute';try{$('gkey').value=localStorage.getItem('pp_gkey')||''}catch(e){}
 requestAnimationFrame(loop);
 load().catch(e=>{goBtn.textContent='Impossible de charger la carte';console.error(e)});
 }
