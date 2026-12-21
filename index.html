@@ -308,15 +308,16 @@ function fixClip(c){c.tracks=c.tracks.filter(t=>!t.name.endsWith('.position')||/
 function play(n,fade=.2){const a=ACT[n];if(!a||cur===a)return;a.reset().fadeIn(fade).play();if(cur)cur.fadeOut(fade);cur=a}
 function loadAgent(){
  const L=new (window.GLTFLoaderCls||THREE.GLTFLoader)();
- L.load('agent/agent.glb',g=>{
+ const LG=(n,cb)=>fetch(`agent/${n}.json`).then(r=>r.json()).then(j=>{const b=Uint8Array.from(atob(j.glb),c=>c.charCodeAt(0));L.parse(b.buffer,'',cb,e=>console.warn('agent',e))}).catch(e=>console.warn('agent',e));
+ LG('agent',g=>{
   const m=g.scene,bb=new THREE.Box3().setFromObject(m),h=bb.max.y-bb.min.y||1,k=1.85/h;
   m.scale.setScalar(k);m.position.y=-bb.min.y*k;m.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}});
   P.add(m);AG=m;MIX=new THREE.AnimationMixer(m);
   [torso,stripe,head,cap,visor,...legs].forEach(o=>o.visible=false);arms.forEach(a=>{a.children[0].visible=false;a.children[1].visible=false});
   arms[1].position.set(.42,1.25,.05);arms[0].position.set(-.45,1.5,0);bagM.scale.set(.7,.85,.7);
   ACT.walk=MIX.clipAction(fixClip(g.animations[0]));play('walk',0);
-  for(const n of['running','idle','pick'])L.load(`agent/${n}.glb`,a=>{const c=a.animations[0];if(!c)return;ACT[n==='running'?'run':n]=MIX.clipAction(fixClip(c));if(n==='pick'){ACT.pick.setLoop(THREE.LoopOnce);ACT.pick.clampWhenFinished=false}});
- },undefined,e=>console.warn('agent',e));
+  for(const n of['running','idle','pick'])LG(n,a=>{const c=a.animations[0];if(!c)return;ACT[n==='running'?'run':n]=MIX.clipAction(fixClip(c));if(n==='pick'){ACT.pick.setLoop(THREE.LoopOnce);ACT.pick.clampWhenFinished=false}});
+ });
 }
 loadAgent();
 
